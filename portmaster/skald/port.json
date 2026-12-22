@@ -1,0 +1,41 @@
+{
+  "version": 4,
+  "name": "skald.zip",
+  "items": [
+    "SKALD.sh",
+    "skald/"
+  ],
+  "items_opt": [],
+  "attr": {
+    "title": "SKALD: Against the Black Priory",
+    "porter": [
+      "ruslan-k"
+    ],
+    "desc": "A retro-style party-based RPG set in a grim-dark fantasy world of tragic heroes, violent deaths and Lovecraftian horror. Runs natively on ARM64 via portmaster-unity.",
+    "desc_md": null,
+    "inst": "Requires your own legally owned Windows GOG copy of SKALD: Against the Black Priory (Unity 2020.3.36f1).",
+    "inst_md": null,
+    "genres": [
+      "rpg"
+    ],
+    "image": null,
+    "rtr": false,
+    "exp": false,
+    "runtime": [],
+    "store": [
+      {
+        "name": "GOG",
+        "gameurl": "https://www.gog.com/en/game/skald_against_the_black_priory",
+        "developerurl": "https://www.skaldrpg.com/"
+      }
+    ],
+    "availability": "paid",
+    "reqs": [
+      "!armhf"
+    ],
+    "arch": [
+      "aarch64"
+    ],
+    "min_glibc": ""
+  }
+}

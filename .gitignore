@@ -1,0 +1,40 @@
+# Game files and build artifacts (never commit copyrighted game or Unity files)
+/gamedata/
+/work/
+/deploy/
+/out/
+/prebuilt/
+/vendor/
+/.mono64/
+/.tools/
+portmaster/skald/gamedata/*
+!portmaster/skald/gamedata/README.txt
+
+# .NET build outputs
+**/bin/
+**/obj/
+*.user
+*.suo
+
+# Copyrighted binaries and archives
+*.exe
+*.apk
+*.obb
+*.assets
+*.assets.resS
+*.resource
+goggame-*.info
+goggame-*.hashdb
+libunity.so
+libmain.so
+SKALDAssembly.dll
+Galaxy*.dll
+UnityPlayer.dll
+*.zip
+
+# Logs and temporary files
+*.log
+*.tmp
+*.png
+.DS_Store
+__pycache__/
