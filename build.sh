@@ -128,11 +128,12 @@ if [ ! -f "$PLAYER_DIR/Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so" ]; 
   "$PMU_BIN" player fetch "$UNITY_VER" "$PLAYER_DIR" --backend il2cpp --abi arm64-v8a --managed
 fi
 
-# 6. Build or reuse ARM64 Linux runtime (ua_host, libil2cpp_mono.so, unity-2020.3-mbe Mono)
+# 6. Build or reuse ARM64 Linux runtime (ua_host, libil2cpp_mono.so, unity-2020.3-mbe Mono, libskald_fast.so)
 UA_HOST=""
 LIBIL2CPP_MONO=""
 LIBMONO=""
 LIBPOSIX=""
+LIBSKALDFAST=""
 
 if [ -x "$PREBUILT_DIR/ua_host" ] && [ -f "$PREBUILT_DIR/libil2cpp.so" ] && \
    [ -f "$PREBUILT_DIR/libmonobdwgc-2.0.so" ] && [ -f "$PREBUILT_DIR/libMonoPosixHelper.so" ]; then
@@ -141,6 +142,9 @@ if [ -x "$PREBUILT_DIR/ua_host" ] && [ -f "$PREBUILT_DIR/libil2cpp.so" ] && \
   LIBIL2CPP_MONO="$PREBUILT_DIR/libil2cpp.so"
   LIBMONO="$PREBUILT_DIR/libmonobdwgc-2.0.so"
   LIBPOSIX="$PREBUILT_DIR/libMonoPosixHelper.so"
+  if [ -f "$PREBUILT_DIR/libskald_fast.so" ]; then
+    LIBSKALDFAST="$PREBUILT_DIR/libskald_fast.so"
+  fi
 else
   command -v docker >/dev/null 2>&1 || {
     echo "Error: Docker (with linux/arm64 binfmt) is required to build the ARM64 runtime, or supply --prebuilt <dir>." >&2
@@ -163,6 +167,14 @@ else
   if [ ! -f "$LIBMONO" ]; then
     echo "==> Building Unity 2020.3 Mono runtime for ARM64 in Docker..."
     "$PMUNITY_DIR/tools/mono64/build-mono.sh" "$UNITY_VER" "$MONO_WORK"
+  fi
+fi
+
+if [ -z "$LIBSKALDFAST" ]; then
+  LIBSKALDFAST="$ROOT/tools/SkaldFast/out/arm64/libskald_fast.so"
+  if [ ! -f "$LIBSKALDFAST" ]; then
+    echo "==> Building ARM64 NEON libskald_fast.so..."
+    "$ROOT/tools/SkaldFast/build.sh"
   fi
 fi
 
@@ -225,6 +237,7 @@ cp -f "$PLAYER_DIR/Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so" "$OUT_D
 cp -f "$LIBIL2CPP_MONO" "$OUT_DIR/skald/lib/libil2cpp.so"
 cp -f "$LIBMONO" "$OUT_DIR/skald/lib/libmonobdwgc-2.0.so"
 cp -f "$LIBPOSIX" "$OUT_DIR/skald/lib/libMonoPosixHelper.so"
+cp -f "$LIBSKALDFAST" "$OUT_DIR/skald/lib/libskald_fast.so"
 
 if [ "$HAS_DLC" = "1" ] && [ -f "$WORK/goggame-1214557486.info" ]; then
   cp -f "$WORK/goggame-1214557486.info" "$OUT_DIR/skald/gamedata/goggame-1214557486.info"

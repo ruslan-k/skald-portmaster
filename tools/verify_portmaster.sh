@@ -7,8 +7,10 @@ PM="$ROOT/portmaster"
 
 echo "==> Checking PortMaster scripts and permissions..."
 [ -x "$PM/SKALD.sh" ] || { echo "FAIL: portmaster/SKALD.sh is not executable"; exit 1; }
+[ -x "$ROOT/tools/SkaldFast/build.sh" ] || { echo "FAIL: tools/SkaldFast/build.sh is not executable"; exit 1; }
 bash -n "$PM/SKALD.sh"
 bash -n "$ROOT/build.sh"
+bash -n "$ROOT/tools/SkaldFast/build.sh"
 python3 -m py_compile "$ROOT/tools/patch_inputmanager.py"
 python3 -c "import json; json.load(open('$PM/skald/port.json'))"
 

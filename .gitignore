@@ -10,9 +10,10 @@
 portmaster/skald/gamedata/*
 !portmaster/skald/gamedata/README.txt
 
-# .NET build outputs
+# .NET & native build outputs
 **/bin/
 **/obj/
+tools/SkaldFast/out/
 *.user
 *.suo
 

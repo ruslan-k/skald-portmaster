@@ -10,7 +10,7 @@ Runs natively on ARM64 via [wild1walker/portmaster-unity](https://github.com/wil
 
 ## Features
 
-- **Native ARM64 performance:** Locked **60 FPS** at native 1920×1080 fullscreen on RG Vita PRO (RK3576 / Mali-G52), ~1.35–1.45 GiB RSS, ~18s cold load.
+- **Native ARM64 performance + NEON blitter (`libskald_fast.so`):** Locked **60 FPS** at native 1920×1080 fullscreen on RG Vita PRO (RK3576 / Mali-G52) — including night/torch scenes, open-world walking, and combat (up from ~2.5–8 FPS stock due to Unity `FixedUpdate` catch-up spirals on CPU pixel blitting). Includes ARM64 NEON native acceleration for `DarknessControl.colorInTile`, `TextureData` overlays/underlays/additive/night/compress, and `ImageOutlineDrawer.getOutline`, mipmap-less 480×270 framebuffer baking, `Sprite` reuse, allocation-free lightmap smoothing, and `TimeManager` `m_MaximumAllowedTimestep` capping (`0.034 s`). ~1.35–1.45 GiB RSS, ~15s cold load.
 - **Full native gamepad support:** Uses SKALD's built-in controller UI and ABXY glyphs, with Android Unity axis/button remapping (`InputManager` + `ControllerInputControl`) so Left Stick, Right Stick, D-Pad, A/B/X/Y, L1/R1, L2/R2, Start, and Select all work properly.
 - **Automatic On-Screen Keyboard (OSK):** Character naming (`PopUpName`), new save naming (`PopUpCreateSave`), and save renaming (`PopUpSaveRename`) automatically open `ua_host`'s gamepad-driven OSK (`TouchScreenKeyboard`) without double-typing. Press **X** inside any text dialog to reopen the keyboard.
 - **Touchscreen support:** Enabled by default (`UA_TOUCH=1`) alongside gamepad controls.
@@ -28,7 +28,7 @@ Runs natively on ARM64 via [wild1walker/portmaster-unity](https://github.com/wil
 ### Build PC (Linux x86_64 or arm64)
 - Your legally owned **Windows GOG** copy of *SKALD: Against the Black Priory* (`setup_skald_against_the_black_priory_*.exe` or extracted game folder; built with Unity `2020.3.36f1`, tested on Core `1.0.7e` / Modding Tool build `80053`), plus optional Reinforcement Pack DLC installer (`setup_skald_against_the_black_priory_-_reinforcement_pack_*.exe`).
 - Tools: `.NET 8 SDK`, `Rust / cargo`, `gcc` / `g++`, `python3`, `git`, `curl`, and `innoextract` (if unpacking `.exe` installers directly).
-- **Optional (fast path):** Download `SKALD-PortMaster-Runtime-v0.1.0.zip` (open-source ARM64 `ua_host`, `libil2cpp.so`, and Unity 2020.3 Mono — zero Unity or SKALD files) from [GitHub Releases](https://github.com/ruslan-k/skald-portmaster/releases) and extract it to `prebuilt/arm64/` to skip building the ARM64 runtime in Docker.
+- **Optional (fast path):** Download `SKALD-PortMaster-Runtime-v0.2.0.zip` (open-source ARM64 `ua_host`, `libil2cpp.so`, `libskald_fast.so`, and Unity 2020.3 Mono — zero Unity or SKALD files) from [GitHub Releases](https://github.com/ruslan-k/skald-portmaster/releases) and extract it to `prebuilt/arm64/` to skip building the ARM64 runtime in Docker.
 - **Full from-source path:** `docker` with `linux/arm64` support (e.g. `qemu-aarch64` binfmt on x86_64, or native on arm64).
 
 ---
@@ -42,11 +42,11 @@ git clone https://github.com/ruslan-k/skald-portmaster.git
 cd skald-portmaster
 ```
 
-*(Optional, recommended to skip Docker compilation)* Download `SKALD-PortMaster-Runtime-v0.1.0.zip` from Releases and unpack into `prebuilt/arm64/`:
+*(Optional, recommended to skip Docker compilation)* Download `SKALD-PortMaster-Runtime-v0.2.0.zip` from Releases and unpack into `prebuilt/arm64/`:
 
 ```bash
 mkdir -p prebuilt/arm64
-unzip SKALD-PortMaster-Runtime-v0.1.0.zip -d prebuilt/arm64
+unzip SKALD-PortMaster-Runtime-v0.2.0.zip -d prebuilt/arm64
 ```
 
 ### 2. Build the PortMaster package from your GOG copy
@@ -68,8 +68,8 @@ Or from an already extracted SKALD Windows folder:
 What `build.sh` does automatically:
 1. Clones `wild1walker/portmaster-unity` (if not already present) and builds `pmu` and `pmhlslcc`.
 2. Downloads UnityPy's `lzma.tpk` class database (verified by SHA-256) and fetches the official Unity `2020.3.36f1` Android ARM64 player (~9 MB) directly from Unity's public CDN.
-3. Uses `prebuilt/arm64/` (or compiles `ua_host`, `libil2cpp_mono.so`, and `unity-2020.3-mbe` Mono in Docker).
-4. Builds `SkaldPortOsk.dll` and `SkaldPatcher`, translates SKALD's DX11 shaders to GLES 3.00, patches `SKALDAssembly.dll` and `InputManager`, and packs `scratch.apk`.
+3. Uses `prebuilt/arm64/` (or compiles `ua_host`, `libil2cpp_mono.so`, `libskald_fast.so`, and `unity-2020.3-mbe` Mono in Docker).
+4. Builds `SkaldPortOsk.dll` and `SkaldPatcher`, translates SKALD's DX11 shaders to GLES 3.00, patches `SKALDAssembly.dll`, `InputManager`, and `TimeManager`, and packs `scratch.apk`.
 5. Outputs the ready-to-copy PortMaster package in `out/portmaster/`.
 
 ### 3. Install on your handheld
@@ -149,9 +149,10 @@ Edit `ports/skald/port.env` to customize runtime behavior:
 │       ├── skald.ini               # gptokeyb2 exit-hotkey-only config
 │       └── gamedata/README.txt     # Optional DLC marker notes
 ├── tools/
-│   ├── SkaldPatcher/               # Mono.Cecil patcher (GogManager, gamepad, OSK hook)
-│   ├── SkaldPortOsk/               # netstandard2.0 helper for TouchScreenKeyboard & DLC
-│   ├── patch_inputmanager.py       # Remaps Windows XInput axes to Android Unity axes
+│   ├── SkaldFast/                  # ARM64 NEON C software blitter & lighting accelerator (libskald_fast.so)
+│   ├── SkaldPatcher/               # Mono.Cecil patcher (GogManager, gamepad, OSK, performance hooks)
+│   ├── SkaldPortOsk/               # netstandard2.0 helper for TouchScreenKeyboard, DLC & SkaldFast bridge
+│   ├── patch_inputmanager.py       # Remaps Windows XInput axes & caps TimeManager maxTimestep
 │   └── verify_portmaster.sh        # Repo & PortMaster sanity checker
 ├── LICENSE                         # MIT
 └── THIRD_PARTY_LICENSES.md         # Third-party attributions & licenses

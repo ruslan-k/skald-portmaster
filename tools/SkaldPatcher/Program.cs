@@ -41,7 +41,10 @@ namespace SkaldPatcher
             PatchGogManager(module, oskDllPath, resolver);
             PatchControllerInput(module);
             if (!string.IsNullOrEmpty(oskDllPath))
+            {
                 PatchTextPopupsForOsk(module, oskDllPath, resolver);
+                PatchPerformance(module, oskDllPath, resolver);
+            }
 
             // Safety check: ensure we never accidentally introduced a .NET 8 System.Private.CoreLib reference
             if (module.AssemblyReferences.Any(r => r.Name == "System.Private.CoreLib"))
@@ -300,6 +303,445 @@ namespace SkaldPatcher
             }
 
             Console.WriteLine($"[SkaldPatcher] Wired TouchScreenKeyboard OSK into {patched} text popups");
+        }
+
+        private static void PatchPerformance(ModuleDefinition module, string oskDllPath, IAssemblyResolver resolver)
+        {
+            using var oskAsm = AssemblyDefinition.ReadAssembly(oskDllPath, new ReaderParameters { AssemblyResolver = resolver });
+            var fastType = oskAsm.MainModule.GetType("SkaldPort.SkaldFast")
+                ?? throw new InvalidOperationException("SkaldPort.SkaldFast not found in " + oskDllPath);
+
+            MethodReference Fast(string name) =>
+                module.ImportReference(fastType.Methods.First(m => m.Name == name));
+
+            // 1. DarknessControl.colorInTile(TextureData target, int x, int y, float level)
+            var texDataType = module.GetTypes().First(t => t.FullName == "TextureTools/TextureData");
+            var fColors = texDataType.Fields.First(f => f.Name == "colors");
+            var fWidth = texDataType.Fields.First(f => f.Name == "width");
+            var fHeight = texDataType.Fields.First(f => f.Name == "height");
+            var fComp = texDataType.Fields.First(f => f.Name == "compressionOffsetArray");
+            var fOverlayColor = texDataType.Fields.First(f => f.Name == "overlayColor");
+            var mClearComp = texDataType.Methods.First(m => m.Name == "clearCompression");
+            var mEnsureSize = texDataType.Methods.First(m => m.Name == "ensureSize" && m.Parameters.Count == 2);
+            var mIsEmpty = texDataType.Methods.First(m => m.Name == "isEmpty" && m.Parameters.Count == 0);
+
+            var darknessType = module.GetTypes().First(t => t.FullName == "MapIllustrator/DarknessControl");
+            var mColorInTile = darknessType.Methods.First(m => m.Name == "colorInTile" && m.Parameters.Count == 4);
+            var fastColorInTile = Fast("ColorInTile");
+            ReplaceBody(mColorInTile, il =>
+            {
+                var ret = il.Create(OpCodes.Ret);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Brfalse_S, ret);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Call, fastColorInTile);
+                il.Append(ret);
+            });
+
+            // 2. TextureData.applyOverlay(TextureData target)
+            var mOverlay1 = texDataType.Methods.First(m => m.Name == "applyOverlay" && m.Parameters.Count == 1);
+            var fastOverlayFull = Fast("ApplyOverlayFull");
+            ReplaceBody(mOverlay1, il =>
+            {
+                var ret = il.Create(OpCodes.Ret);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Brfalse_S, ret);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Callvirt, mClearComp);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fComp);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Call, fastOverlayFull);
+                il.Append(ret);
+            });
+
+            // 3. TextureData.applyOverlay(int x, int y, TextureData target)
+            var mOverlay3 = texDataType.Methods.First(m => m.Name == "applyOverlay" && m.Parameters.Count == 3);
+            var fastOverlayXY = Fast("ApplyOverlayXY");
+            ReplaceBody(mOverlay3, il =>
+            {
+                var ret = il.Create(OpCodes.Ret);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Brfalse_S, ret);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Callvirt, mClearComp);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fHeight);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fComp);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fOverlayColor);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Ldarg_3); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_3); il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldarg_3); il.Emit(OpCodes.Ldfld, fHeight);
+                il.Emit(OpCodes.Call, fastOverlayXY);
+                il.Append(ret);
+            });
+
+            // 4. TextureData.applyUnderlay(TextureData target)
+            var mUnderlay1 = texDataType.Methods.First(m => m.Name == "applyUnderlay" && m.Parameters.Count == 1);
+            var fastUnderlayFull = Fast("ApplyUnderlayFull");
+            ReplaceBody(mUnderlay1, il =>
+            {
+                var ret = il.Create(OpCodes.Ret);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Brfalse_S, ret);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Callvirt, mClearComp);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fComp);
+                il.Emit(OpCodes.Ldarg_1); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Call, fastUnderlayFull);
+                il.Append(ret);
+            });
+
+            // 5. TextureData.applyUnderlay(int x, int y, TextureData target)
+            var mUnderlay3 = texDataType.Methods.First(m => m.Name == "applyUnderlay" && m.Parameters.Count == 3);
+            var fastUnderlayXY = Fast("ApplyUnderlayXY");
+            ReplaceBody(mUnderlay3, il =>
+            {
+                var ret = il.Create(OpCodes.Ret);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Brfalse_S, ret);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Callvirt, mClearComp);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fHeight);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fComp);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fOverlayColor);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Ldarg_3); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_3); il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldarg_3); il.Emit(OpCodes.Ldfld, fHeight);
+                il.Emit(OpCodes.Call, fastUnderlayXY);
+                il.Append(ret);
+            });
+
+            // 6. TextureData.applyNightOverlay(TextureData target)
+            var mNight = texDataType.Methods.First(m => m.Name == "applyNightOverlay" && m.Parameters.Count == 1);
+            var fastNight = Fast("ApplyNightOverlay");
+            ReplaceBody(mNight, il =>
+            {
+                var ret = il.Create(OpCodes.Ret);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Brfalse_S, ret);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Callvirt, mClearComp);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fComp);
+                il.Emit(OpCodes.Ldarg_1); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Call, fastNight);
+                il.Append(ret);
+            });
+
+            // 7. TextureData.applyOverlayAddative(int x, int y, TextureData target)
+            var mAdd = texDataType.Methods.First(m => m.Name == "applyOverlayAddative" && m.Parameters.Count == 3);
+            var fastAdd = Fast("ApplyOverlayAdditiveXY");
+            ReplaceBody(mAdd, il =>
+            {
+                var ret = il.Create(OpCodes.Ret);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Brfalse_S, ret);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Callvirt, mClearComp);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fHeight);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fComp);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Ldarg_3); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_3); il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldarg_3); il.Emit(OpCodes.Ldfld, fHeight);
+                il.Emit(OpCodes.Call, fastAdd);
+                il.Append(ret);
+            });
+
+            // 8. TextureData.copyToTarget(TextureData target)
+            var mCopy = texDataType.Methods.First(m => m.Name == "copyToTarget" && m.Parameters.Count == 1);
+            var fastCopy = Fast("CopyOpaque");
+            ReplaceBody(mCopy, il =>
+            {
+                var ret = il.Create(OpCodes.Ret);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Brfalse_S, ret);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fHeight);
+                il.Emit(OpCodes.Callvirt, mEnsureSize);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fComp);
+                il.Emit(OpCodes.Ldarg_1); il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Call, fastCopy);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, fComp);
+                il.Emit(OpCodes.Stfld, fComp);
+                il.Append(ret);
+            });
+
+            // 9. TextureData.compress()
+            var mCompress = texDataType.Methods.First(m => m.Name == "compress" && m.Parameters.Count == 0);
+            var fastCompress = Fast("Compress");
+            ReplaceBody(mCompress, il =>
+            {
+                var ret = il.Create(OpCodes.Ret);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Call, mIsEmpty);
+                il.Emit(OpCodes.Brtrue_S, ret);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Call, fastCompress);
+                il.Emit(OpCodes.Stfld, fComp);
+                il.Append(ret);
+            });
+
+            // 10. TextureData.bakeTexture2D(Texture2D target) -> SetPixels32 + Apply(false, false)
+            var mBake = texDataType.Methods.First(m => m.Name == "bakeTexture2D" && m.Parameters.Count == 1);
+            var fastBake = Fast("BakeTexture2D");
+            ReplaceBody(mBake, il =>
+            {
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Call, fastBake);
+                il.Emit(OpCodes.Ret);
+            });
+
+            // 11. ImageOutlineDrawer.getOutline(int x, int y, Color32 color, TextureData input)
+            var outlineType = module.GetTypes().First(t => t.FullName == "ImageOutlineDrawer");
+            var fResult = outlineType.Fields.First(f => f.Name == "result");
+            var fSprite = outlineType.Fields.First(f => f.Name == "sprite");
+            var texDataCtor = texDataType.Methods.First(m => m.Name == ".ctor" && m.Parameters.Count == 2 &&
+                m.Parameters[0].ParameterType.FullName == "System.Int32" &&
+                m.Parameters[1].ParameterType.FullName == "System.Int32");
+            var spriteType = module.GetTypes().First(t => t.FullName == "TextureTools/Sprite");
+            var spriteCtor = spriteType.Methods.First(m => m.Name == ".ctor" && m.Parameters.Count == 3);
+            var fSpriteX = spriteType.Fields.First(f => f.Name == "x");
+            var fSpriteY = spriteType.Fields.First(f => f.Name == "y");
+            var mGetOutline = outlineType.Methods.First(m => m.Name == "getOutline" && m.Parameters.Count == 4);
+            var fastOutline = Fast("MakeOutline");
+            ReplaceBody(mGetOutline, il =>
+            {
+                mGetOutline.Body.InitLocals = true;
+                var vW = new VariableDefinition(module.TypeSystem.Int32);
+                var vH = new VariableDefinition(module.TypeSystem.Int32);
+                mGetOutline.Body.Variables.Add(vW);
+                mGetOutline.Body.Variables.Add(vH);
+
+                var haveResult = il.Create(OpCodes.Ldarg_0);
+                var afterResult = il.Create(OpCodes.Ldarg_0);
+                var haveSprite = il.Create(OpCodes.Ldarg_0);
+                var afterSprite = il.Create(OpCodes.Ldarg_S, mGetOutline.Parameters[3]);
+
+                // w = input.width + 2; h = input.height + 2;
+                il.Emit(OpCodes.Ldarg_S, mGetOutline.Parameters[3]);
+                il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldc_I4_2);
+                il.Emit(OpCodes.Add);
+                il.Emit(OpCodes.Stloc, vW);
+
+                il.Emit(OpCodes.Ldarg_S, mGetOutline.Parameters[3]);
+                il.Emit(OpCodes.Ldfld, fHeight);
+                il.Emit(OpCodes.Ldc_I4_2);
+                il.Emit(OpCodes.Add);
+                il.Emit(OpCodes.Stloc, vH);
+
+                // if (this.result == null) this.result = new TextureData(w, h); else this.result.ensureSize(w, h);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fResult);
+                il.Emit(OpCodes.Brtrue_S, haveResult);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldloc, vW);
+                il.Emit(OpCodes.Ldloc, vH);
+                il.Emit(OpCodes.Newobj, texDataCtor);
+                il.Emit(OpCodes.Stfld, fResult);
+                il.Emit(OpCodes.Br_S, afterResult);
+
+                il.Append(haveResult);
+                il.Emit(OpCodes.Ldfld, fResult);
+                il.Emit(OpCodes.Ldloc, vW);
+                il.Emit(OpCodes.Ldloc, vH);
+                il.Emit(OpCodes.Callvirt, mEnsureSize);
+
+                // this.result.clearCompression();
+                il.Append(afterResult);
+                il.Emit(OpCodes.Ldfld, fResult);
+                il.Emit(OpCodes.Callvirt, mClearComp);
+
+                // if (this.sprite == null) this.sprite = new Sprite(x, y, this.result); else { sprite.x = x; sprite.y = y; }
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fSprite);
+                il.Emit(OpCodes.Brtrue_S, haveSprite);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fResult);
+                il.Emit(OpCodes.Newobj, spriteCtor);
+                il.Emit(OpCodes.Stfld, fSprite);
+                il.Emit(OpCodes.Br_S, afterSprite);
+
+                il.Append(haveSprite);
+                il.Emit(OpCodes.Ldfld, fSprite);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Stfld, fSpriteX);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fSprite);
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Stfld, fSpriteY);
+
+                // SkaldFast.MakeOutline(input.colors, input.width, input.height, color, this.result.colors);
+                il.Append(afterSprite);
+                il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Ldarg_S, mGetOutline.Parameters[3]);
+                il.Emit(OpCodes.Ldfld, fWidth);
+                il.Emit(OpCodes.Ldarg_S, mGetOutline.Parameters[3]);
+                il.Emit(OpCodes.Ldfld, fHeight);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fResult);
+                il.Emit(OpCodes.Ldfld, fColors);
+                il.Emit(OpCodes.Call, fastOutline);
+
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fSprite);
+                il.Emit(OpCodes.Ret);
+            });
+
+            // 12. GUIControl.getOutputTexture2D() -> create without mipmaps (mipChain = false)
+            var guiType = module.GetTypes().First(t => t.FullName == "GUIControl");
+            var fOutTex = guiType.Fields.First(f => f.Name == "outputTexture2D");
+            var mGetOutTex = guiType.Methods.First(m => m.Name == "getOutputTexture2D" && m.Parameters.Count == 0);
+            var objEq = mGetOutTex.Body.Instructions
+                .Select(i => i.Operand as MethodReference)
+                .First(mr => mr != null && mr.DeclaringType.FullName == "UnityEngine.Object" && mr.Name == "op_Equality");
+            var fastCreateOutTex = Fast("CreateOutputTexture2D");
+            ReplaceBody(mGetOutTex, il =>
+            {
+                var done = il.Create(OpCodes.Ldsfld, fOutTex);
+                il.Emit(OpCodes.Ldsfld, fOutTex);
+                il.Emit(OpCodes.Ldnull);
+                il.Emit(OpCodes.Call, objEq);
+                il.Emit(OpCodes.Brfalse_S, done);
+                il.Emit(OpCodes.Call, fastCreateOutTex);
+                il.Emit(OpCodes.Stsfld, fOutTex);
+                il.Append(done);
+                il.Emit(OpCodes.Ret);
+            });
+
+            // 13. GUIControl.setSprite() -> reuse Sprite when texture unchanged
+            var fSpriteRenderer = guiType.Fields.First(f => f.Name == "spriteRenderer");
+            var mSetSprite = guiType.Methods.First(m => m.Name == "setSprite" && m.Parameters.Count == 0);
+            var fastEnsureSprite = Fast("EnsureSprite");
+            ReplaceBody(mSetSprite, il =>
+            {
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fSpriteRenderer);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Call, mGetOutTex);
+                il.Emit(OpCodes.Call, fastEnsureSprite);
+                il.Emit(OpCodes.Ret);
+            });
+
+            // 14. Map.calculateNeighbourLightValue(int x, int y) -> allocation-free 4-neighbor check
+            var mapType = module.GetTypes().First(t => t.FullName == "Map");
+            var fTileGrid = mapType.Fields.First(f => f.Name == "tileGrid");
+            var gridType = module.GetTypes().First(t => t.FullName == "MapTileGrid");
+            var mGridValid = gridType.Methods.First(m => m.Name == "isTileValid" && m.Parameters.Count == 2);
+            var mGridGet = gridType.Methods.First(m => m.Name == "getTile" && m.Parameters.Count == 2);
+            var tileType = module.GetTypes().First(t => t.FullName == "MapTile");
+            var mGetTargetLight = tileType.Methods.First(m => m.Name == "getTargetLightLevel" && m.Parameters.Count == 0);
+            var mCalcLight = mapType.Methods.First(m => m.Name == "calculateNeighbourLightValue" && m.Parameters.Count == 2);
+            ReplaceBody(mCalcLight, il =>
+            {
+                mCalcLight.Body.InitLocals = true;
+                var vGrid = new VariableDefinition(gridType);
+                var vSelf = new VariableDefinition(module.TypeSystem.Single);
+                var vMax = new VariableDefinition(module.TypeSystem.Single);
+                var vN = new VariableDefinition(module.TypeSystem.Single);
+                mCalcLight.Body.Variables.Add(vGrid);
+                mCalcLight.Body.Variables.Add(vSelf);
+                mCalcLight.Body.Variables.Add(vMax);
+                mCalcLight.Body.Variables.Add(vN);
+
+                var validCenter = il.Create(OpCodes.Ldloc, vGrid);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fTileGrid);
+                il.Emit(OpCodes.Stloc, vGrid);
+
+                il.Emit(OpCodes.Ldloc, vGrid);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Callvirt, mGridValid);
+                il.Emit(OpCodes.Brtrue_S, validCenter);
+                il.Emit(OpCodes.Ldc_R4, 0f);
+                il.Emit(OpCodes.Ret);
+
+                il.Append(validCenter);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldarg_2);
+                il.Emit(OpCodes.Callvirt, mGridGet);
+                il.Emit(OpCodes.Callvirt, mGetTargetLight);
+                il.Emit(OpCodes.Dup);
+                il.Emit(OpCodes.Stloc, vSelf);
+                il.Emit(OpCodes.Stloc, vMax);
+
+                void EmitNeighbor(int dx, int dy)
+                {
+                    var next = il.Create(OpCodes.Nop);
+                    il.Emit(OpCodes.Ldloc, vGrid);
+                    il.Emit(OpCodes.Ldarg_1);
+                    if (dx != 0) { il.Emit(OpCodes.Ldc_I4, dx); il.Emit(OpCodes.Add); }
+                    il.Emit(OpCodes.Ldarg_2);
+                    if (dy != 0) { il.Emit(OpCodes.Ldc_I4, dy); il.Emit(OpCodes.Add); }
+                    il.Emit(OpCodes.Callvirt, mGridValid);
+                    il.Emit(OpCodes.Brfalse_S, next);
+
+                    il.Emit(OpCodes.Ldloc, vGrid);
+                    il.Emit(OpCodes.Ldarg_1);
+                    if (dx != 0) { il.Emit(OpCodes.Ldc_I4, dx); il.Emit(OpCodes.Add); }
+                    il.Emit(OpCodes.Ldarg_2);
+                    if (dy != 0) { il.Emit(OpCodes.Ldc_I4, dy); il.Emit(OpCodes.Add); }
+                    il.Emit(OpCodes.Callvirt, mGridGet);
+                    il.Emit(OpCodes.Callvirt, mGetTargetLight);
+                    il.Emit(OpCodes.Stloc, vN);
+
+                    il.Emit(OpCodes.Ldloc, vN);
+                    il.Emit(OpCodes.Ldloc, vMax);
+                    il.Emit(OpCodes.Ble_Un_S, next);
+                    il.Emit(OpCodes.Ldloc, vN);
+                    il.Emit(OpCodes.Stloc, vMax);
+
+                    il.Append(next);
+                }
+
+                EmitNeighbor(0, 1);
+                EmitNeighbor(0, -1);
+                EmitNeighbor(1, 0);
+                EmitNeighbor(-1, 0);
+
+                il.Emit(OpCodes.Ldloc, vSelf);
+                il.Emit(OpCodes.Ldloc, vMax);
+                il.Emit(OpCodes.Add);
+                il.Emit(OpCodes.Ldc_R4, 0.5f);
+                il.Emit(OpCodes.Mul);
+                il.Emit(OpCodes.Ret);
+            });
+
+            Console.WriteLine("[SkaldPatcher] Applied native NEON blitter, mipmap-less Texture2D, Sprite reuse, and allocation-free lightmap patches");
         }
 
         private static void ReplaceBody(MethodDefinition m, Action<ILProcessor> emit)

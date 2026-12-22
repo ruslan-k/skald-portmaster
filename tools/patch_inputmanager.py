@@ -51,12 +51,32 @@ def patch_globalgamemanagers(path: str) -> None:
     obj_count = struct.unpack("<i", buf[pos:pos + 4])[0]
     pos += 4
 
+    patched_input = False
+    patched_time = False
+
     for _ in range(obj_count):
         if pos % 4:
             pos += 4 - (pos % 4)
-        _pid, byte_start, _byte_size, type_id = struct.unpack("<qQII", buf[pos:pos + 24])
+        _pid, byte_start, byte_size, type_id = struct.unpack("<qQII", buf[pos:pos + 24])
         pos += 24
-        if types[type_id] != 13:  # InputManager
+        cid = types[type_id]
+
+        if cid == 5 and byte_size >= 12:  # TimeManager
+            p = data_offset + byte_start
+            fixed_dt, max_dt, time_scale = struct.unpack("<fff", buf[p:p + 12])
+            # Cap Maximum Allowed Timestep to 0.034s (~2 FixedUpdate ticks) so a slow
+            # tick can never snowball into Unity's default 0.333s (20x) catch-up spiral.
+            new_max_dt = 0.034
+            if max_dt > new_max_dt:
+                struct.pack_into("<f", buf, p + 4, new_max_dt)
+                print(
+                    f"[patch_inputmanager] TimeManager: fixed={fixed_dt:.6f}, "
+                    f"maxTimestep {max_dt:.4f}->{new_max_dt:.4f}, scale={time_scale:.2f}"
+                )
+            patched_time = True
+            continue
+
+        if cid != 13:  # InputManager
             continue
 
         p = data_offset + byte_start
@@ -86,12 +106,15 @@ def patch_globalgamemanagers(path: str) -> None:
 
         if patched != len(AXIS_PATCHES):
             raise RuntimeError(f"Expected {len(AXIS_PATCHES)} patched axes, got {patched}")
+        patched_input = True
 
-        with open(path, "wb") as f:
-            f.write(buf)
-        return
+    if not patched_input:
+        raise RuntimeError("InputManager (ClassID 13) not found in globalgamemanagers")
+    if not patched_time:
+        raise RuntimeError("TimeManager (ClassID 5) not found in globalgamemanagers")
 
-    raise RuntimeError("InputManager (ClassID 13) not found in globalgamemanagers")
+    with open(path, "wb") as f:
+        f.write(buf)
 
 
 if __name__ == "__main__":
