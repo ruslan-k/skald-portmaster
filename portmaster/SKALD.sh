@@ -41,7 +41,7 @@ mkdir -p "$GAMEDIR/data"
 
 export SDL_GAMECONTROLLERCONFIG="${SDL_GAMECONTROLLERCONFIG:-$sdl_controllerconfig}"
 export LD_LIBRARY_PATH="$GAMEDIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export UA_FPS="${UA_FPS:-10}"
+export UA_FPS="${UA_FPS:-0}"
 export UA_GL_PROGCACHE=1
 export UA_GL_ARENA=1
 export UA_GLES_POOL=1
